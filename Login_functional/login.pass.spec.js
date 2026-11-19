@@ -1,4 +1,8 @@
 const { test, expect } = require('@playwright/test');
+const { waitForEmail, extractLink } = require('./email.helper');
+
+const EMAIL = 'arturbaghdasaryan590@gmail.com';
+const GMAIL_APP_PASSWORD = 'zacm lylq kivi hzry';
 
 test.describe('Order creation flow with required field validation', () => {
 
@@ -33,30 +37,39 @@ test.describe('Order creation flow with required field validation', () => {
     await page.getByRole('button', { name: 'Մուտք' }).click();
   });
 
-  test('opens "Forgot password?" to change password', async ({ page }) => {
+  test('sends password reset link to email', async ({ page }) => {
+    test.setTimeout(120000);
 
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('https://core-oms-staging.foodcourt.am');
 
-    // Нажимаем "Մոռացե՞լ եք գաղտնաբառը"
     await page.getByText('Մոռացե՞լ եք գաղտնաբառը').click();
 
-    // Ждём попап восстановления пароля
-    const popup = page
-      .locator('[role="dialog"], .modal, .ant-modal, .MuiDialog-root')
-      .last();
-    await expect(popup).toBeVisible();
+    const sendLinkButton = page.getByRole('button', { name: 'Ուղարկել հղումը' });
+    await expect(sendLinkButton).toBeVisible();
 
-    // Вводим email в поле попапа
-    const emailInput = popup.locator('input').first();
-    await emailInput.fill('arturbaghdasaryan590@gmail.com');
-    await expect(emailInput).toHaveValue('arturbaghdasaryan590@gmail.com');
+    const emailInput = page.locator('input:visible').last();
+    await emailInput.fill(EMAIL);
+    await expect(emailInput).toHaveValue(EMAIL);
 
-    // Нажимаем кнопку отправки в попапе (последняя кнопка, обычно "Отправить")
-    await popup.getByRole('button').last().click();
+    const sentAt = new Date(Date.now() - 10000);
+    await sendLinkButton.click();
 
-    // Пауза, чтобы посмотреть результат (сообщение об отправке ссылки)
-    await page.pause();
+    const email = await waitForEmail({
+      user: EMAIL,
+      pass: GMAIL_APP_PASSWORD,
+      since: sentAt,
+    });
+    console.log(`Письмо получено (${email.folder}): "${email.subject}" от ${email.from}`);
+    expect(email.from).toContain('noreply@buy.am');
+    expect(email.subject).toContain('Գաղտնաբառի վերականգնում');
+
+    const resetLink = extractLink(email);
+    console.log(`Ссылка: ${resetLink}`);
+    expect(resetLink, 'В письме нет ссылки').toBeTruthy();
+
+    await page.goto(resetLink);
+    await expect(page).toHaveURL(/^https:\/\/core-oms-staging\.foodcourt\.am\/reset-password#token=.+/);
   });
 
 });
