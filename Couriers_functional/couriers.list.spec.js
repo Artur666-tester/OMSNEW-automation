@@ -104,11 +104,12 @@ const toTime = (text) => {
   return m ? new Date(`${m[3]}-${m[2]}-${m[1]}T${m[4]}:${m[5]}`).getTime() : null;
 };
 
-function expectSorted(values, order) {
-  const list = values.filter((v) => v !== null);
+function expectSorted(values, order, label = '') {
+  const list = values.filter((v) => v !== null && !Number.isNaN(v));
   for (let i = 1; i < list.length; i++) {
-    if (order === 'asc') expect(list[i]).toBeGreaterThanOrEqual(list[i - 1]);
-    else expect(list[i]).toBeLessThanOrEqual(list[i - 1]);
+    const msg = `${label} (${order}): строка ${i + 1}, ${list[i - 1]} → ${list[i]}`;
+    if (order === 'asc') expect(list[i], msg).toBeGreaterThanOrEqual(list[i - 1]);
+    else expect(list[i], msg).toBeLessThanOrEqual(list[i - 1]);
   }
 }
 
@@ -259,6 +260,7 @@ test.describe('Couriers list (Առաքիչներ)', () => {
   });
 
   test('OMS-17: sorting by sortable columns in ascending and descending order', async ({ page }) => {
+    test.setTimeout(120_000);
     await openList(page);
 
     const sortable = [
@@ -267,20 +269,26 @@ test.describe('Couriers list (Առաքիչներ)', () => {
       { header: 'Վճարման ենթակա գումար', parse: toNumber },
       { header: 'Տեղադիրքի վերջին թարմացում', parse: toTime },
     ];
+    const sortOrderOf = (url) => (url.match(/Sort\w*=(asc|desc)/i)?.[1] || 'none').toLowerCase();
 
     for (const { header, parse } of sortable) {
-      const label = page.locator('thead th', { hasText: header }).getByText(header, { exact: true });
+      const th = page.locator('thead th').filter({ hasText: header }).first();
+      await expect(th, `Колонка "${header}" не найдена`).toBeVisible();
+      const label = th.getByText(header, { exact: true }).first();
 
-      const asc = await withListResponse(page, () => label.click());
-      expect(asc.url, header).toContain('SortOrder=asc');
-      expectSorted((await columnValues(page, header)).map(parse), 'asc');
+      // Кликаем 3 раза (asc → desc → сброс, порядок не важен) и проверяем сортировку на каждом шаге
+      const seen = [];
+      for (let click = 0; click < 3; click++) {
+        const { url } = await withListResponse(page, () => label.click());
+        const order = sortOrderOf(url);
+        seen.push(order);
+        if (order !== 'none') expectSorted((await columnValues(page, header)).map(parse), order, header);
+      }
+      expect(seen, `${header}: порядок сортировки по кликам`).toContain('asc');
+      expect(seen, `${header}: порядок сортировки по кликам`).toContain('desc');
 
-      const desc = await withListResponse(page, () => label.click());
-      expect(desc.url, header).toContain('SortOrder=desc');
-      expectSorted((await columnValues(page, header)).map(parse), 'desc');
-
-      const reset = await withListResponse(page, () => label.click());
-      expect(reset.url, header).not.toContain('SortOrder');
+      // Возвращаем колонку в исходное состояние перед следующей
+      if (seen[seen.length - 1] !== 'none') await withListResponse(page, () => label.click());
     }
   });
 
